@@ -1,0 +1,53 @@
+#!/bin/bash
+set -e
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+KEY_FILE="${OPENCLAW_KEY_FILE:-$HOME/.openclaw-gateway-token}"
+SESSION_FILE="${OPENCLAW_SESSION_FILE:-$HOME/.openclaw-session-id}"
+USER_ID="${OPENCLAW_USER_ID:-default}"
+
+if [ ! -f "$KEY_FILE" ]; then
+    echo "Error: Gateway token file not found at $KEY_FILE" >&2
+    echo "Set OPENCLAW_KEY_FILE env var or create $KEY_FILE with your gateway token" >&2
+    exit 1
+fi
+
+TOKEN=$(cat "$KEY_FILE")
+ENDPOINT="${OPENCLAW_ENDPOINT:-https://openclaw.bringforthstudio.com/v1/chat/completions}"
+
+if [ -z "$TOKEN" ]; then
+    echo "Error: Gateway token file is empty" >&2
+    exit 1
+fi
+
+if [ -z "$1" ]; then
+    echo "Usage: chat \"Your message here\" [--clear]" >&2
+    exit 1
+fi
+
+if [ "$1" = "--clear" ]; then
+    rm -f "$SESSION_FILE"
+    echo "Session cleared."
+    exit 0
+fi
+
+USER_MESSAGE="$1"
+
+RESPONSE=$(curl -s "$ENDPOINT" \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $TOKEN" \
+  -d "{\"messages\": [{\"role\": \"user\", \"content\": $USER_MESSAGE}], \"user\": \"$USER_ID\", \"stream\": false}")
+
+if echo "$RESPONSE" | python3 -c "import sys, json; d=json.load(sys.stdin); sys.exit(1 if 'error' in d else 0)" 2>/dev/null; then
+    :
+else
+    echo "$RESPONSE" >&2
+    exit 1
+fi
+
+echo "$RESPONSE" | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+content = d['choices'][0]['message']['content']
+print(json.dumps(content))
+"
